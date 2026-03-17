@@ -193,11 +193,26 @@ async function createPR(
   workspacePath: string,
   logFn: (msg: string) => void
 ): Promise<string> {
+  // Validate required inputs
+  if (!input.branch_name || input.branch_name === "undefined") {
+    logFn("❌ ERROR: branch_name is missing or undefined");
+    return "ERROR: branch_name must be provided (e.g., fix/issue-description)";
+  }
+
+  // Check if git is available
+  try {
+    execSync("git --version", { cwd: workspacePath });
+  } catch (err) {
+    logFn("❌ ERROR: Git is not installed or not in PATH");
+    return "ERROR: Git is not installed. Please install Git from https://git-scm.com/download/win";
+  }
+
   const config = vscode.workspace.getConfiguration("autoresolve");
   const githubToken = config.get<string>("githubToken");
   const githubRepo = config.get<string>("githubRepo");
 
   if (!githubToken || !githubRepo) {
+    logFn("❌ ERROR: GitHub token or repo not configured");
     return "ERROR: Set autoresolve.githubToken and autoresolve.githubRepo in VS Code settings first.";
   }
 
@@ -206,6 +221,23 @@ async function createPR(
     return "ERROR: githubRepo must be in owner/repo format";
   }
 
+  // Ask user for confirmation before creating PR
+  logFn(`\n🔔 Requesting user confirmation for PR creation...\n`);
+  
+  const choice = await vscode.window.showInformationMessage(
+    `Create pull request?\n\n📋 Title: ${input.title}\n🌿 Branch: ${input.branch_name}\n📦 Repo: ${githubRepo}`,
+    { modal: true },
+    "✅ Allow & Create PR",
+    "❌ Cancel"
+  );
+
+  if (choice !== "✅ Allow & Create PR") {
+    logFn("❌ User declined PR creation");
+    return "CANCELLED: PR creation cancelled by user";
+  }
+
+  logFn("✅ User approved - proceeding with PR creation...\n");
+
   try {
     logFn(`🔀 Creating branch: ${input.branch_name}`);
     execSync(`git checkout -b ${input.branch_name}`, { cwd: workspacePath });
@@ -213,6 +245,7 @@ async function createPR(
     execSync(`git commit -m "${input.title}"`, { cwd: workspacePath });
     execSync(`git push origin ${input.branch_name}`, { cwd: workspacePath });
 
+    logFn(`📤 Pushing changes to GitHub...`);
     const response = await fetch(`https://api.github.com/repos/${owner}/${repo}/pulls`, {
       method: "POST",
       headers: {
@@ -235,8 +268,20 @@ async function createPR(
 
     const pr = await response.json() as { html_url: string; number: number };
     logFn(`✅ PR created: ${pr.html_url}`);
+    
+    // Show success notification
+    vscode.window.showInformationMessage(
+      `✅ Pull Request #${pr.number} created successfully!`,
+      "🔗 Open PR"
+    ).then((action) => {
+      if (action === "🔗 Open PR") {
+        vscode.env.openExternal(vscode.Uri.parse(pr.html_url));
+      }
+    });
+
     return `SUCCESS: PR #${pr.number} created at ${pr.html_url}`;
   } catch (err) {
+    logFn(`❌ PR creation failed: ${String(err)}`);
     return `PR creation failed: ${String(err)}`;
   }
 }

@@ -223,12 +223,21 @@ async function createPR(input, workspacePath, logFn) {
     if (!owner || !repo) {
         return "ERROR: githubRepo must be in owner/repo format";
     }
+    // Ask user for confirmation before creating PR
+    logFn(`\n🔔 Requesting user confirmation for PR creation...\n`);
+    const choice = await vscode.window.showInformationMessage(`Create pull request?\n\n📋 Title: ${input.title}\n🌿 Branch: ${input.branch_name}\n📦 Repo: ${githubRepo}`, { modal: true }, "✅ Allow & Create PR", "❌ Cancel");
+    if (choice !== "✅ Allow & Create PR") {
+        logFn("❌ User declined PR creation");
+        return "CANCELLED: PR creation cancelled by user";
+    }
+    logFn("✅ User approved - proceeding with PR creation...\n");
     try {
         logFn(`🔀 Creating branch: ${input.branch_name}`);
         (0, child_process_1.execSync)(`git checkout -b ${input.branch_name}`, { cwd: workspacePath });
         (0, child_process_1.execSync)(`git add -A`, { cwd: workspacePath });
         (0, child_process_1.execSync)(`git commit -m "${input.title}"`, { cwd: workspacePath });
         (0, child_process_1.execSync)(`git push origin ${input.branch_name}`, { cwd: workspacePath });
+        logFn(`📤 Pushing changes to GitHub...`);
         const response = await fetch(`https://api.github.com/repos/${owner}/${repo}/pulls`, {
             method: "POST",
             headers: {
@@ -249,9 +258,16 @@ async function createPR(input, workspacePath, logFn) {
         }
         const pr = await response.json();
         logFn(`✅ PR created: ${pr.html_url}`);
+        // Show success notification
+        vscode.window.showInformationMessage(`✅ Pull Request #${pr.number} created successfully!`, "🔗 Open PR").then((action) => {
+            if (action === "🔗 Open PR") {
+                vscode.env.openExternal(vscode.Uri.parse(pr.html_url));
+            }
+        });
         return `SUCCESS: PR #${pr.number} created at ${pr.html_url}`;
     }
     catch (err) {
+        logFn(`❌ PR creation failed: ${String(err)}`);
         return `PR creation failed: ${String(err)}`;
     }
 }
