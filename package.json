@@ -1,0 +1,52 @@
+{
+  "name": "autoresolve-ai",
+  "displayName": "AutoResolve AI",
+  "description": "Autonomous incident-to-fix agent powered by OpenRouter GPT-4o-mini",
+  "version": "0.1.0",
+  "engines": { "vscode": "^1.85.0" },
+  "categories": ["Other"],
+  "activationEvents": ["onStartupFinished"],
+  "main": "./out/extension.js",
+  "contributes": {
+    "commands": [
+      {
+        "command": "autoresolve.open",
+        "title": "AutoResolve: Open Incident Panel"
+      },
+      {
+        "command": "autoresolve.setApiKey",
+        "title": "AutoResolve: Set OpenRouter API Key"
+      }
+    ],
+    "configuration": {
+      "title": "AutoResolve AI",
+      "properties": {
+        "autoresolve.githubToken": {
+          "type": "string",
+          "default": "",
+          "description": "GitHub Personal Access Token (for creating PRs)"
+        },
+        "autoresolve.githubRepo": {
+          "type": "string",
+          "default": "",
+          "description": "GitHub repo in owner/repo format e.g. alokpal2904/shopstack-platform"
+        },
+        "autoresolve.incidentsPath": {
+          "type": "string",
+          "default": "incidents",
+          "description": "Folder containing incident JSON files, relative to workspace root"
+        }
+      }
+    }
+  },
+  "scripts": {
+    "compile": "tsc -p ./",
+    "watch": "tsc -watch -p ./",
+    "vscode:prepublish": "npm run compile"
+  },
+  "devDependencies": {
+    "@types/node": "^18.0.0",
+    "@types/vscode": "^1.85.0",
+    "typescript": "^5.3.0"
+  }
+}
