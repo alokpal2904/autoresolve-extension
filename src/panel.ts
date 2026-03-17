@@ -1,12 +1,39 @@
 import * as vscode from "vscode";
 import * as fs from "fs";
 import * as path from "path";
+import { getIncidentRecord } from "./db";
 
 export function getWebviewContent(incidents: IncidentSummary[]): string {
+  const statusBadge = (status: string): string => {
+    switch (status) {
+      case "resolved":
+        return "✅";
+      case "in_progress":
+        return "🔄";
+      case "failed":
+        return "❌";
+      default:
+        return "⏳";
+    }
+  };
+
+  const statusText = (status: string): string => {
+    switch (status) {
+      case "resolved":
+        return "Resolved";
+      case "in_progress":
+        return "In Progress";
+      case "failed":
+        return "Failed";
+      default:
+        return "Pending";
+    }
+  };
+
   const incidentOptions = incidents
     .map(
       (inc) =>
-        `<option value="${inc.id}">[${inc.id}] ${severityBadge(inc.severity)} ${inc.title} — ${inc.service}</option>`
+        `<option value="${inc.id}">[${inc.id}] ${severityBadge(inc.severity)} ${statusBadge(inc.status)} ${inc.title} — ${inc.service}</option>`
     )
     .join("\n");
 
@@ -205,12 +232,18 @@ export function getWebviewContent(incidents: IncidentSummary[]): string {
     currentIncident = incidents.find(i => i.id === id);
     if (!currentIncident) { return; }
 
+    const statusBadges = { 'resolved': '✅', 'in_progress': '🔄', 'failed': '❌', 'pending': '⏳' };
+    const statusNames = { 'resolved': 'Resolved', 'in_progress': 'In Progress', 'failed': 'Failed', 'pending': 'Pending' };
+    const statusBadge = statusBadges[currentIncident.status] || '⏳';
+    const statusName = statusNames[currentIncident.status] || 'Pending';
+
     const meta = document.getElementById('incident-meta');
     meta.innerHTML =
       '<strong>' + currentIncident.id + '</strong> · ' + currentIncident.severity +
-      ' · ' + currentIncident.service +
+      ' · ' + statusBadge + ' <strong>' + statusName + '</strong>' +
       '<br/>' + currentIncident.title +
-      '<br/><span style="color:var(--vscode-descriptionForeground)">' + currentIncident.description + '</span>';
+      '<br/><span style="color:var(--vscode-descriptionForeground)">' + currentIncident.description + '</span>' +
+      (currentIncident.resolution ? '<br/><span style="color:var(--vscode-descriptionForeground); margin-top:6px; display:block"><strong>Resolution:</strong> ' + currentIncident.resolution + '</span>' : '');
     meta.classList.add('visible');
 
     enableButtons(true);
@@ -302,18 +335,21 @@ export interface IncidentSummary {
   service: string;
   description: string;
   raw: string; // full JSON string
+  status: "pending" | "in_progress" | "resolved" | "failed";
+  resolution?: string;
 }
 
-export function loadIncidents(workspacePath: string): IncidentSummary[] {
+export async function loadIncidents(workspacePath: string): Promise<IncidentSummary[]> {
   const config = vscode.workspace.getConfiguration("autoresolve");
   const incidentsFolder = config.get<string>("incidentsPath") || "incidents";
   const incidentsDir = path.join(workspacePath, incidentsFolder);
 
   if (!fs.existsSync(incidentsDir)) {
+    console.log("Incidents folder not found at:", incidentsDir);
     return [];
   }
 
-  return fs
+  const incidents = fs
     .readdirSync(incidentsDir)
     .filter((f) => f.endsWith(".json"))
     .sort()
@@ -327,13 +363,35 @@ export function loadIncidents(workspacePath: string): IncidentSummary[] {
           severity: parsed.severity,
           service: parsed.service,
           description: parsed.description?.slice(0, 120) + "...",
-          raw
+          raw,
+          status: "pending" as const,
+          resolution: ""
         };
-      } catch {
+      } catch (err) {
+        console.error("Failed to parse incident file:", file, err);
         return null;
       }
     })
     .filter(Boolean) as IncidentSummary[];
+
+  console.log("Loaded incident files:", incidents.length);
+
+  // Fetch status from database for each incident
+  for (const incident of incidents) {
+    try {
+      const record = await getIncidentRecord(incident.id);
+      if (record) {
+        incident.status = record.status;
+        incident.resolution = record.resolution_description || "";
+        console.log(`Loaded status for ${incident.id}: ${record.status}`);
+      }
+    } catch (err) {
+      console.error(`Failed to load status for ${incident.id}:`, err);
+    }
+  }
+
+  console.log("Final incidents with status:", incidents.map(i => ({ id: i.id, status: i.status })));
+  return incidents;
 }
 
 function severityBadge(sev: string): string {

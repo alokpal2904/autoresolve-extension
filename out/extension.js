@@ -38,9 +38,20 @@ exports.deactivate = deactivate;
 const vscode = __importStar(require("vscode"));
 const panel_1 = require("./panel");
 const agent_1 = require("./agent");
+const db_1 = require("./db");
 let panel;
+let databaseReady;
 function activate(context) {
     console.log("AutoResolve AI activated");
+    const workspaceFolders = vscode.workspace.workspaceFolders;
+    if (workspaceFolders && workspaceFolders.length > 0) {
+        databaseReady = (0, db_1.initializeDatabase)(workspaceFolders[0].uri.fsPath).catch((err) => {
+            console.error("Failed to initialize database:", err);
+        });
+    }
+    else {
+        databaseReady = Promise.resolve();
+    }
     context.subscriptions.push(vscode.commands.registerCommand("autoresolve.open", () => {
         openPanel(context);
     }));
@@ -63,24 +74,41 @@ function openPanel(context) {
         vscode.window.showErrorMessage("AutoResolve: Open a workspace folder first (e.g. shopstack-platform).");
         return;
     }
-    // This is the path to whatever folder you opened — shopstack-platform
     const workspacePath = workspaceFolders[0].uri.fsPath;
     if (panel) {
         panel.reveal(vscode.ViewColumn.Two);
         return;
     }
     panel = vscode.window.createWebviewPanel("autoresolvePanel", "AutoResolve AI", vscode.ViewColumn.Two, { enableScripts: true, retainContextWhenHidden: true });
-    const incidents = (0, panel_1.loadIncidents)(workspacePath);
-    if (incidents.length === 0) {
-        vscode.window.showWarningMessage("AutoResolve: No incident JSON files found in the incidents/ folder.");
-    }
-    panel.webview.html = (0, panel_1.getWebviewContent)(incidents);
-    panel.webview.onDidReceiveMessage(async (message) => {
-        if (message.type === "run") {
-            await handleRun(message, workspacePath, context, incidents);
+    panel.webview.html = "Initializing...";
+    // Wait for database to be ready, then load incidents
+    databaseReady.then(async () => {
+        try {
+            const incidents = await (0, panel_1.loadIncidents)(workspacePath);
+            if (incidents.length === 0) {
+                vscode.window.showWarningMessage("AutoResolve: No incident JSON files found in the incidents/ folder.");
+            }
+            panel.webview.html = (0, panel_1.getWebviewContent)(incidents);
+            panel.webview.onDidReceiveMessage(async (message) => {
+                if (message.type === "run") {
+                    await handleRun(message, workspacePath, context, incidents);
+                }
+                else if (message.type === "updateStatus") {
+                    await (0, db_1.updateIncidentStatus)(message.incidentId, message.status, message.resolution);
+                    panel?.webview.postMessage({
+                        type: "statusUpdated",
+                        incidentId: message.incidentId,
+                        status: message.status
+                    });
+                }
+            }, undefined, context.subscriptions);
+            panel.onDidDispose(() => { panel = undefined; });
         }
-    }, undefined, context.subscriptions);
-    panel.onDidDispose(() => { panel = undefined; });
+        catch (err) {
+            vscode.window.showErrorMessage(`AutoResolve: Failed to load incidents: ${err}`);
+            console.error(err);
+        }
+    });
 }
 async function handleRun(message, workspacePath, context, incidents) {
     // Retrieve OpenRouter API key from secure storage
@@ -123,5 +151,7 @@ async function handleRun(message, workspacePath, context, incidents) {
         panel?.webview.postMessage({ type: "error", error: String(err) });
     }
 }
-function deactivate() { }
+function deactivate() {
+    (0, db_1.closeDatabase)().catch((err) => console.error("Error closing database:", err));
+}
 //# sourceMappingURL=extension.js.map
